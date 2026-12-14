@@ -154,6 +154,40 @@ This will create an `oauth.json` file automatically.
 }
 ```
 
+#### Keeping Authentication Fresh: Refresh from Chrome
+
+Browser-header sessions expire. If you stay signed in to YouTube Music in Chrome, you can
+refresh `browser.json` from that live session instead of redoing setup:
+
+```bash
+python3 spotify_to_youtube.py --refresh-youtube                        # Chrome "Default" profile
+python3 spotify_to_youtube.py --refresh-youtube --chrome-profile "Profile 2"
+```
+
+The Chrome profile directory names are listed in `chrome://version` (see "Profile Path"), or
+in `~/Library/Application Support/Google/Chrome/`.
+
+**How it works:**
+1. Reads the `youtube.com` cookies from your Chrome profile (decrypted with the macOS Keychain
+   item "Chrome Safe Storage", so macOS will ask for permission the first time)
+2. Merges them into the existing `browser.json` headers
+3. Asks YouTube Music whether the session is logged in, and only then saves the file. A failed
+   refresh never overwrites working credentials, and sends the error email if enabled.
+
+**Requirements:** `pip install browser-cookie3` (included in `requirements.txt`), macOS, Chrome
+signed in to music.youtube.com, and an existing `browser.json` (run Option A or B once first).
+
+**Running it from cron** (before the playlist update so it always has a fresh session):
+
+```cron
+55 3 * * * /opt/homebrew/bin/python3.11 /path/to/spotify_to_youtube.py --refresh-youtube >> ~/Library/Logs/spoonify_refresh.log 2>&1
+0 4 * * * /opt/homebrew/bin/python3.11 /path/to/spotify_to_youtube.py SPOTIFY_ID --update YT_PLAYLIST_ID
+```
+
+Cron cannot answer the Keychain prompt. In Keychain Access, open "Chrome Safe Storage" and add
+your Python binary under Access Control (or choose **Always Allow** on the first interactive run).
+Otherwise the refresh fails with "User interaction is not allowed" and you get the error email.
+
 ### 4. Configure Email Notifications (Optional)
 
 To receive email notifications about playlist exports and updates, add email configuration to your `config.json`:
@@ -334,7 +368,8 @@ These backups can be used to restore your playlist if something goes wrong.
 
 - Make sure `headers_auth.json` (or `oauth.json`) exists in the same directory as the script
 - If using browser headers, ensure you're logged into YouTube Music when extracting headers
-- Headers may expire after a while; regenerate if needed
+- Headers may expire after a while; run `--refresh-youtube` (pulls a fresh session from Chrome) or `--setup-youtube`
+- If a request fails with `logged_in: 0` / "Unable to find 'contents'", the session has expired; refresh it as above
 
 ### Missing Tracks
 

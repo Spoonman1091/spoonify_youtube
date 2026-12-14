@@ -20,6 +20,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
 from ytmusicapi import YTMusic
+from youtube_auth_refresh import AuthRefreshError, DEFAULT_CHROME_PROFILE, refresh_browser_json
 from typing import List, Dict, Optional, Tuple
 import argparse
 from bs4 import BeautifulSoup
@@ -1460,6 +1461,22 @@ class SpotifyToYouTubeMusic:
             raise
 
 
+def run_youtube_refresh(profile: str, disable_email: bool) -> int:
+    """Refresh browser.json from Chrome; email on failure. Returns an exit code."""
+    exporter = SpotifyToYouTubeMusic(skip_youtube_auth=True, disable_email=disable_email)
+    auth_path = exporter.config['youtube_music'].get('headers_file') or 'browser.json'
+    if not os.path.isabs(auth_path):
+        auth_path = os.path.join(SCRIPT_DIR, auth_path)
+    try:
+        count = refresh_browser_json(auth_path, profile)
+    except AuthRefreshError as e:
+        print(f"ERROR: YouTube auth refresh failed: {e}")
+        exporter.email_notifier.send_error('YouTube Auth Refresh', str(e))
+        return 1
+    print(f"✓ Refreshed {auth_path} from Chrome profile '{profile}' ({count} cookies)")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Export or update a Spotify playlist to YouTube Music',
@@ -1515,6 +1532,20 @@ Environment Variables:
     )
 
     parser.add_argument(
+        '--refresh-youtube',
+        action='store_true',
+        help='Refresh browser.json from your signed-in Chrome session (safe for cron)'
+    )
+
+    parser.add_argument(
+        '--chrome-profile',
+        metavar='NAME',
+        default=DEFAULT_CHROME_PROFILE,
+        help='Chrome profile directory to read the session from, e.g. "Default" or '
+             '"Profile 2" (default: %(default)s)'
+    )
+
+    parser.add_argument(
         '--update',
         metavar='YT_PLAYLIST_ID',
         help='Update an existing YouTube Music playlist instead of creating a new one'
@@ -1547,6 +1578,9 @@ Environment Variables:
             exporter = SpotifyToYouTubeMusic(skip_youtube_auth=True, disable_email=args.no_email)
             exporter.setup_youtube_auth_interactive()
             sys.exit(0)
+
+        if args.refresh_youtube:
+            sys.exit(run_youtube_refresh(args.chrome_profile, args.no_email))
 
         exporter = SpotifyToYouTubeMusic(disable_email=args.no_email)
 
