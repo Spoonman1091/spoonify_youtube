@@ -188,8 +188,21 @@ Please check the logs for more information.
         self.send_email(subject, body)
 
 
+SPOTIFY_SOURCES = ('auto', 'api', 'web')
+
+
+def resolve_spotify_source(cli_value: Optional[str], config_value: Optional[str]) -> str:
+    """Pick how to read Spotify playlists: CLI flag, then config, then "auto"."""
+    source = (cli_value or config_value or 'auto').strip().lower()
+    if source not in SPOTIFY_SOURCES:
+        raise ValueError(
+            f"Invalid Spotify source {source!r}: use one of {', '.join(SPOTIFY_SOURCES)}")
+    return source
+
+
 class SpotifyToYouTubeMusic:
-    def __init__(self, config_file='config.json', skip_youtube_auth=False, disable_email=False):
+    def __init__(self, config_file='config.json', skip_youtube_auth=False, disable_email=False,
+                 spotify_source=None):
         """Initialize the Spotify and YouTube Music clients."""
         self.spotify = None
         self.ytmusic = None
@@ -204,7 +217,15 @@ class SpotifyToYouTubeMusic:
             email_config['enabled'] = False
         self.email_notifier = EmailNotifier(email_config)
 
-        self.setup_spotify()
+        # How playlists are read from Spotify: "web" (headless browser only),
+        # "api" (API only) or "auto" (API, falling back to web). The CLI flag
+        # wins over config.json's spotify.source.
+        self.spotify_source = resolve_spotify_source(
+            spotify_source, self.config['spotify'].get('source'))
+        # Web-only runs never touch the API, so skip OAuth entirely: with no
+        # cached token it would otherwise wait for an interactive browser login.
+        if self.spotify_source != 'web':
+            self.setup_spotify()
         if not skip_youtube_auth:
             self.setup_youtube_music()
 
@@ -603,6 +624,10 @@ class SpotifyToYouTubeMusic:
         print("Your Spotify Playlists")
         print(f"{'='*60}\n")
 
+        if self.spotify is None:
+            # --list-spotify always needs the API, even when playlists are read from the web.
+            self.setup_spotify()
+
         try:
             # Get current user info
             user = self.spotify.current_user()
@@ -905,7 +930,9 @@ class SpotifyToYouTubeMusic:
     def get_spotify_playlist(self, playlist_id: str) -> Dict:
         """
         Fetch a Spotify playlist and its tracks.
-        Tries API first, falls back to web scraping if API fails.
+
+        Uses self.spotify_source: "web" scrapes the public page only, "api" uses
+        the API only, and "auto" tries the API first and falls back to the web.
 
         Args:
             playlist_id: Spotify playlist ID or URL
@@ -920,6 +947,13 @@ class SpotifyToYouTubeMusic:
             playlist_url = f"https://open.spotify.com/playlist/{playlist_id}"
         else:
             playlist_url = f"https://open.spotify.com/playlist/{playlist_id}"
+
+        if self.spotify_source == 'web':
+            try:
+                return self.get_spotify_playlist_from_web(playlist_url)
+            except Exception as web_error:
+                print(f"ERROR: Failed to fetch Spotify playlist from web: {web_error}")
+                sys.exit(1)
 
         # Try API first
         try:
@@ -949,6 +983,10 @@ class SpotifyToYouTubeMusic:
                 'tracks': tracks
             }
         except Exception as api_error:
+            if self.spotify_source == 'api':
+                print(f"ERROR: Failed to fetch Spotify playlist via API: {api_error}")
+                sys.exit(1)
+
             # If API fails, try web scraping
             print(f"  API access failed ({api_error})")
             print(f"  Attempting to fetch from web...")
@@ -1565,6 +1603,14 @@ Environment Variables:
     )
 
     parser.add_argument(
+        '--spotify-source',
+        choices=SPOTIFY_SOURCES,
+        help='How to read the Spotify playlist: "web" (headless browser, no API login), '
+             '"api", or "auto" (API, falling back to web). Overrides spotify.source in '
+             'config.json (default: auto)'
+    )
+
+    parser.add_argument(
         '--no-email',
         action='store_true',
         help='Disable email notifications for this run (even if enabled in config)'
@@ -1582,7 +1628,8 @@ Environment Variables:
         if args.refresh_youtube:
             sys.exit(run_youtube_refresh(args.chrome_profile, args.no_email))
 
-        exporter = SpotifyToYouTubeMusic(disable_email=args.no_email)
+        exporter = SpotifyToYouTubeMusic(disable_email=args.no_email,
+                                         spotify_source=args.spotify_source)
 
         if args.list_spotify:
             exporter.list_user_playlists()

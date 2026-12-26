@@ -316,6 +316,29 @@ python3 spotify_to_youtube.py --list-youtube
 2. The URL will look like: `https://music.youtube.com/playlist?list=PLxxxxxxxxxxxxxx`
 3. Copy the part after `list=` (e.g., `PLxxxxxxxxxxxxxx`)
 
+### Choosing How Spotify Playlists Are Read
+
+Spotify's API no longer serves some playlists, such as Spotify's own editorial
+playlists ("mint", "Top 50" and others), to newer developer apps. Pick how the
+script reads playlists with `spotify.source` in `config.json`:
+
+| Value | Behavior |
+|---|---|
+| `auto` (default) | Try the API first, fall back to the headless browser |
+| `web` | Headless browser only. Skips the Spotify API and its login entirely, so no OAuth prompt and no token to expire |
+| `api` | API only, no fallback |
+
+```json
+"spotify": {
+  "client_id": "...",
+  "client_secret": "...",
+  "source": "web"
+}
+```
+
+`--spotify-source web|api|auto` overrides the config for a single run.
+`web` only works for public playlists, and `--list-spotify` always uses the API.
+
 ### Finding Your Spotify Playlist ID
 
 **Method 1: Use the --list-spotify flag (Easiest)**
